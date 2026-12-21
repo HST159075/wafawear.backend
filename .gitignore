@@ -1,0 +1,24 @@
+# Dependencies
+/node_modules
+
+# Build artifacts
+/dist
+/coverage
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Generated Prisma client (regenerated on build)
+/src/generated/prisma
+
+# Local uploads
+/uploads/*
+!/uploads/.gitkeep
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
