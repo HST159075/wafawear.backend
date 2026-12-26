@@ -62,6 +62,8 @@ export const configuration = () => ({
     port: Number(process.env.SMTP_PORT ?? 587),
     user: process.env.SMTP_USER ?? '',
     password: process.env.SMTP_PASSWORD ?? '',
+    resendApiKey: process.env.RESEND_API_KEY ?? '',
+    brevoApiKey: process.env.BREVO_API_KEY ?? '',
     from:
       process.env.EMAIL_FROM ??
       process.env.SMTP_FROM ??

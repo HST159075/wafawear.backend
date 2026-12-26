@@ -12,19 +12,38 @@ export interface SendEmailInput {
   text: string;
 }
 
+function parseSender(rawFrom: string): { name: string; email: string } {
+  const unquoted = rawFrom.trim().replace(/^["']|["']$/g, '');
+  const match = unquoted.match(/^(.*)<([^>]+)>$/);
+  if (match) {
+    return {
+      name: match[1].trim().replace(/^["']|["']$/g, '') || 'WAFAA Wear',
+      email: match[2].trim(),
+    };
+  }
+  return { name: 'WAFAA Wear', email: unquoted };
+}
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
   private transporter: ReturnType<typeof nodemailer.createTransport> | null = null;
+  private readonly resendApiKey: string;
+  private readonly brevoApiKey: string;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
   ) {
-    const host = this.configService.get<string>('smtp.host');
+    this.resendApiKey =
+      this.configService.get<string>('smtp.resendApiKey')?.trim() ?? '';
+    this.brevoApiKey =
+      this.configService.get<string>('smtp.brevoApiKey')?.trim() ?? '';
+
+    const host = this.configService.get<string>('smtp.host')?.trim();
     const port = this.configService.get<number>('smtp.port') ?? 587;
-    const user = this.configService.get<string>('smtp.user');
-    const pass = this.configService.get<string>('smtp.password');
+    const user = this.configService.get<string>('smtp.user')?.trim();
+    const pass = this.configService.get<string>('smtp.password')?.trim();
 
     if (host && user && pass) {
       this.transporter = nodemailer.createTransport({
@@ -32,14 +51,86 @@ export class NotificationsService {
         port,
         secure: port === 465,
         auth: { user, pass },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000,
       });
     }
   }
 
   async sendEmail(input: SendEmailInput): Promise<{ dispatched: boolean }> {
-    const from =
+    const rawFrom =
       this.configService.get<string>('smtp.from') ??
       'noreply@wafaawear.com';
+    const sender = parseSender(rawFrom);
+    const normalizedFrom = `${sender.name} <${sender.email}>`;
+
+    if (this.resendApiKey) {
+      try {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: normalizedFrom,
+            to: [input.to],
+            subject: input.subject,
+            html: input.html,
+            text: input.text,
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (response.ok) {
+          return { dispatched: true };
+        }
+        const errBody = await response.text();
+        this.logger.error(
+          `Resend API failed for ${input.to} (${response.status}): ${errBody}`,
+        );
+      } catch (error) {
+        this.logger.error(
+          `Resend API error for ${input.to}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    if (this.brevoApiKey) {
+      try {
+        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': this.brevoApiKey,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            sender,
+            to: [{ email: input.to }],
+            subject: input.subject,
+            htmlContent: input.html,
+            textContent: input.text,
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (response.ok) {
+          return { dispatched: true };
+        }
+        const errBody = await response.text();
+        this.logger.error(
+          `Brevo API failed for ${input.to} (${response.status}): ${errBody}`,
+        );
+      } catch (error) {
+        this.logger.error(
+          `Brevo API error for ${input.to}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
 
     if (!this.transporter) {
       const env = this.configService.get<string>('app.env') ?? 'development';
@@ -53,7 +144,7 @@ export class NotificationsService {
 
     try {
       await this.transporter.sendMail({
-        from,
+        from: normalizedFrom,
         to: input.to,
         subject: input.subject,
         html: input.html,

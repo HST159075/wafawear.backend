@@ -73,6 +73,14 @@ export class EnvironmentVariables {
   EMAIL_FROM: string = '';
 
   @IsString()
+  @IsOptional()
+  RESEND_API_KEY: string = '';
+
+  @IsString()
+  @IsOptional()
+  BREVO_API_KEY: string = '';
+
+  @IsString()
   @MinLength(16)
   @IsOptional()
   JWT_ACCESS_SECRET?: string;
