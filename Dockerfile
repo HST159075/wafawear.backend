@@ -11,7 +11,7 @@ RUN npm ci
 COPY . .
 
 RUN npx prisma generate
-RUN npm run build
+RUN npm run build && npm run build:scripts
 
 # Stage 2: Production Runtime
 FROM node:24-alpine AS runner
@@ -26,6 +26,7 @@ COPY --from=builder --chown=nestjs:nodejs /app/package*.json ./
 COPY --from=builder --chown=nestjs:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=nestjs:nodejs /app/dist ./dist
 COPY --from=builder --chown=nestjs:nodejs /app/prisma ./prisma
+COPY --from=builder --chown=nestjs:nodejs /app/prisma.config.ts ./prisma.config.ts
 
 RUN mkdir -p /app/uploads && chown -R nestjs:nodejs /app/uploads
 

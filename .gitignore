@@ -10,6 +10,7 @@
 .env
 .env.*
 !.env.example
+.env.example
 
 # Generated Prisma client (regenerated on build)
 /src/generated/prisma
