@@ -81,6 +81,14 @@ export class EnvironmentVariables {
   BREVO_API_KEY: string = '';
 
   @IsString()
+  @IsOptional()
+  MAIL_WEBHOOK_URL: string = '';
+
+  @IsString()
+  @IsOptional()
+  MAIL_WEBHOOK_SECRET: string = '';
+
+  @IsString()
   @MinLength(16)
   @IsOptional()
   JWT_ACCESS_SECRET?: string;

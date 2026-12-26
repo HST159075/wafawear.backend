@@ -61,12 +61,16 @@ export class AuthController {
       google: enabled.google,
       facebook: enabled.facebook,
       requireAdmin2fa: process.env.REQUIRE_ADMIN_2FA === 'true',
+      requireEmailVerification:
+        process.env.REQUIRE_EMAIL_VERIFICATION === 'true',
     };
   }
 
   @ApiBearerAuth()
   @Get('me')
-  @ApiOperation({ summary: 'Get current Better Auth user profile and linked accounts' })
+  @ApiOperation({
+    summary: 'Get current Better Auth user profile and linked accounts',
+  })
   async me(@CurrentUser() user: AuthenticatedUser) {
     const fullUser = await this.prisma.user.findUnique({
       where: { id: user.id },
@@ -99,7 +103,9 @@ export class AuthController {
 
   @ApiBearerAuth()
   @Get('sessions')
-  @ApiOperation({ summary: 'List active Better Auth database sessions for current user' })
+  @ApiOperation({
+    summary: 'List active Better Auth database sessions for current user',
+  })
   async sessions(@CurrentUser() user: AuthenticatedUser) {
     return this.prisma.session.findMany({
       where: {
@@ -119,7 +125,9 @@ export class AuthController {
 
   @ApiBearerAuth()
   @Delete('sessions/:id')
-  @ApiOperation({ summary: 'Revoke a specific Better Auth session for current user' })
+  @ApiOperation({
+    summary: 'Revoke a specific Better Auth session for current user',
+  })
   async revokeSession(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,

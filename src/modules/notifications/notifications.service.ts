@@ -27,9 +27,12 @@ function parseSender(rawFrom: string): { name: string; email: string } {
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
-  private transporter: ReturnType<typeof nodemailer.createTransport> | null = null;
+  private transporter: ReturnType<typeof nodemailer.createTransport> | null =
+    null;
   private readonly resendApiKey: string;
   private readonly brevoApiKey: string;
+  private readonly webhookUrl: string;
+  private readonly webhookSecret: string;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -39,6 +42,10 @@ export class NotificationsService {
       this.configService.get<string>('smtp.resendApiKey')?.trim() ?? '';
     this.brevoApiKey =
       this.configService.get<string>('smtp.brevoApiKey')?.trim() ?? '';
+    this.webhookUrl =
+      this.configService.get<string>('smtp.webhookUrl')?.trim() ?? '';
+    this.webhookSecret =
+      this.configService.get<string>('smtp.webhookSecret')?.trim() ?? '';
 
     const host = this.configService.get<string>('smtp.host')?.trim();
     const port = this.configService.get<number>('smtp.port') ?? 587;
@@ -58,78 +65,116 @@ export class NotificationsService {
     }
   }
 
+  private async dispatchHttpsJson(params: {
+    providerLabel: string;
+    url: string;
+    headers: Record<string, string>;
+    payload: Record<string, unknown>;
+    recipient: string;
+  }): Promise<boolean> {
+    try {
+      const response = await fetch(params.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...params.headers,
+        },
+        body: JSON.stringify(params.payload),
+        signal: AbortSignal.timeout(12000),
+      });
+      const bodyText = await response.text();
+      if (!response.ok) {
+        this.logger.error(
+          `${params.providerLabel} failed for ${params.recipient} (${response.status}): ${bodyText}`,
+        );
+        return false;
+      }
+      try {
+        const parsed = JSON.parse(bodyText) as { ok?: boolean; error?: string };
+        if (parsed.ok === false) {
+          this.logger.error(
+            `${params.providerLabel} rejected delivery for ${params.recipient}: ${parsed.error ?? bodyText}`,
+          );
+          return false;
+        }
+      } catch {
+        // Non-JSON 2xx response is accepted
+      }
+      return true;
+    } catch (error) {
+      this.logger.error(
+        `${params.providerLabel} error for ${params.recipient}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return false;
+    }
+  }
+
   async sendEmail(input: SendEmailInput): Promise<{ dispatched: boolean }> {
     const rawFrom =
-      this.configService.get<string>('smtp.from') ??
-      'noreply@wafaawear.com';
+      this.configService.get<string>('smtp.from') ?? 'noreply@wafaawear.com';
     const sender = parseSender(rawFrom);
     const normalizedFrom = `${sender.name} <${sender.email}>`;
 
-    if (this.resendApiKey) {
-      try {
-        const response = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${this.resendApiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: normalizedFrom,
-            to: [input.to],
-            subject: input.subject,
-            html: input.html,
-            text: input.text,
-          }),
-          signal: AbortSignal.timeout(10000),
-        });
-        if (response.ok) {
-          return { dispatched: true };
-        }
-        const errBody = await response.text();
-        this.logger.error(
-          `Resend API failed for ${input.to} (${response.status}): ${errBody}`,
-        );
-      } catch (error) {
-        this.logger.error(
-          `Resend API error for ${input.to}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
+    if (
+      this.resendApiKey &&
+      (await this.dispatchHttpsJson({
+        providerLabel: 'Resend API',
+        url: 'https://api.resend.com/emails',
+        headers: { Authorization: `Bearer ${this.resendApiKey}` },
+        payload: {
+          from: normalizedFrom,
+          to: [input.to],
+          subject: input.subject,
+          html: input.html,
+          text: input.text,
+        },
+        recipient: input.to,
+      }))
+    ) {
+      return { dispatched: true };
     }
 
-    if (this.brevoApiKey) {
-      try {
-        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-          method: 'POST',
-          headers: {
-            'api-key': this.brevoApiKey,
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            sender,
-            to: [{ email: input.to }],
-            subject: input.subject,
-            htmlContent: input.html,
-            textContent: input.text,
-          }),
-          signal: AbortSignal.timeout(10000),
-        });
-        if (response.ok) {
-          return { dispatched: true };
-        }
-        const errBody = await response.text();
-        this.logger.error(
-          `Brevo API failed for ${input.to} (${response.status}): ${errBody}`,
-        );
-      } catch (error) {
-        this.logger.error(
-          `Brevo API error for ${input.to}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
+    if (
+      this.brevoApiKey &&
+      (await this.dispatchHttpsJson({
+        providerLabel: 'Brevo API',
+        url: 'https://api.brevo.com/v3/smtp/email',
+        headers: { 'api-key': this.brevoApiKey, Accept: 'application/json' },
+        payload: {
+          sender,
+          to: [{ email: input.to }],
+          subject: input.subject,
+          htmlContent: input.html,
+          textContent: input.text,
+        },
+        recipient: input.to,
+      }))
+    ) {
+      return { dispatched: true };
+    }
+
+    if (
+      this.webhookUrl &&
+      (await this.dispatchHttpsJson({
+        providerLabel: 'Mail webhook',
+        url: this.webhookUrl,
+        headers: this.webhookSecret
+          ? { 'X-Mail-Secret': this.webhookSecret }
+          : {},
+        payload: {
+          ...(this.webhookSecret ? { secret: this.webhookSecret } : {}),
+          to: input.to,
+          subject: input.subject,
+          html: input.html,
+          text: input.text,
+          senderName: sender.name,
+        },
+        recipient: input.to,
+      }))
+    ) {
+      return { dispatched: true };
     }
 
     if (!this.transporter) {
@@ -161,14 +206,6 @@ export class NotificationsService {
     }
   }
 
-  async sendVerificationEmail(email: string, name: string, rawToken: string) {
-    const frontendUrl =
-      this.configService.get<string>('app.frontendUrl') ??
-      'http://localhost:3000';
-    const verifyUrl = `${frontendUrl}/verify-email?token=${encodeURIComponent(rawToken)}`;
-    return this.sendVerificationUrlEmail(email, name, verifyUrl);
-  }
-
   async sendVerificationUrlEmail(
     email: string,
     name: string,
@@ -180,14 +217,6 @@ export class NotificationsService {
       text: `Hello ${name},\n\nWelcome to WAFAA Wear (Faith. Trust. Elegance.). Verify your email address:\n${verifyUrl}\n\nThis link expires soon.`,
       html: `<div style="font-family:Calibri,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#000;background:#fff;border:1px solid #e5e5e5"><h2 style="letter-spacing:0.16em;text-transform:uppercase;margin:0 0 12px">WAFAA Wear</h2><p>Hello ${name},</p><p>Thank you for joining <strong>WAFAA Wear</strong>. Please verify your email address to activate your account security features:</p><p style="margin:24px 0"><a href="${verifyUrl}" style="background:#000;color:#fff;padding:12px 24px;text-decoration:none;text-transform:uppercase;letter-spacing:0.12em;font-size:12px">Verify Email Address</a></p><p style="color:#666;font-size:12px">If you did not create a WAFAA Wear account, you can safely ignore this message.</p></div>`,
     });
-  }
-
-  async sendPasswordResetEmail(email: string, name: string, rawToken: string) {
-    const frontendUrl =
-      this.configService.get<string>('app.frontendUrl') ??
-      'http://localhost:3000';
-    const resetUrl = `${frontendUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
-    return this.sendResetPasswordUrlEmail(email, name, resetUrl);
   }
 
   async sendResetPasswordUrlEmail(
@@ -224,7 +253,9 @@ export class NotificationsService {
       this.configService.get<string>('app.frontendUrl') ??
       'http://localhost:3000';
     const trackUrl = `${frontendUrl}/track-order?orderNumber=${encodeURIComponent(params.orderNumber)}${
-      params.trackingToken ? `&token=${encodeURIComponent(params.trackingToken)}` : ''
+      params.trackingToken
+        ? `&token=${encodeURIComponent(params.trackingToken)}`
+        : ''
     }`;
     return this.sendEmail({
       to: params.email,

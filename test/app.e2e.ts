@@ -32,7 +32,9 @@ interface ApiEnvelope<T = unknown> {
   timestamp: string;
 }
 
-function extractCookies(setCookieHeader: string[] | string | undefined): string {
+function extractCookies(
+  setCookieHeader: string[] | string | undefined,
+): string {
   if (!setCookieHeader) return '';
   const list = Array.isArray(setCookieHeader)
     ? setCookieHeader
@@ -242,14 +244,18 @@ void describe('WAFAA Wear Backend API & Better Auth (E2E)', () => {
         if (customerId) {
           await prisma.session.deleteMany({ where: { userId: customerId } });
           await prisma.account.deleteMany({ where: { userId: customerId } });
-          await prisma.auditLog.deleteMany({ where: { actorUserId: customerId } });
+          await prisma.auditLog.deleteMany({
+            where: { actorUserId: customerId },
+          });
           await prisma.user.deleteMany({ where: { id: customerId } });
         }
 
         if (e2eAdminId) {
           await prisma.session.deleteMany({ where: { userId: e2eAdminId } });
           await prisma.account.deleteMany({ where: { userId: e2eAdminId } });
-          await prisma.auditLog.deleteMany({ where: { actorUserId: e2eAdminId } });
+          await prisma.auditLog.deleteMany({
+            where: { actorUserId: e2eAdminId },
+          });
           await prisma.user.deleteMany({ where: { id: e2eAdminId } });
         }
 
@@ -370,7 +376,7 @@ void describe('WAFAA Wear Backend API & Better Auth (E2E)', () => {
     assert.ok([400, 403, 404].includes(wrongTrack.status));
   });
 
-  void it('3. Better Auth registration enforces CUSTOMER role, blocks unverified login, and verifies email', async () => {
+  void it('3. Better Auth registration enforces CUSTOMER role and authenticates customer', async () => {
     const signUpRes = await request(app.getHttpServer())
       .post('/api/auth/sign-up/email')
       .set('Origin', trustedOrigin)
@@ -384,45 +390,49 @@ void describe('WAFAA Wear Backend API & Better Auth (E2E)', () => {
       .expect(200);
 
     const signUpBody = signUpRes.body as {
+      token?: string | null;
       user: { id: string; email: string; role: string; emailVerified: boolean };
     };
     assert.ok(signUpBody.user?.id);
     customerId = signUpBody.user.id;
     assert.equal(signUpBody.user.role, 'customer');
-    assert.equal(signUpBody.user.emailVerified, false);
-    assert.ok(
-      capturedVerificationUrl.includes('/api/auth/verify-email'),
-      'Verification email callback URL should be dispatched',
-    );
 
-    // Unverified user sign-in must be rejected
-    const unverifiedSignIn = await request(app.getHttpServer())
-      .post('/api/auth/sign-in/email')
-      .set('Origin', trustedOrigin)
-      .set('X-Forwarded-For', '203.0.113.10')
-      .send({
-        email: customerEmail,
-        password: customerPassword,
-      });
-    assert.equal(unverifiedSignIn.status, 403);
+    if (process.env.REQUIRE_EMAIL_VERIFICATION === 'true') {
+      assert.equal(signUpBody.user.emailVerified, false);
+      assert.ok(
+        capturedVerificationUrl.includes('/api/auth/verify-email'),
+        'Verification email callback URL should be dispatched',
+      );
 
-    // Complete email verification using captured Better Auth verification URL
-    const parsedUrl = new URL(capturedVerificationUrl);
-    const token = parsedUrl.searchParams.get('token') ?? '';
-    assert.ok(token.length > 10);
+      // Unverified user sign-in must be rejected when email verification is enforced
+      const unverifiedSignIn = await request(app.getHttpServer())
+        .post('/api/auth/sign-in/email')
+        .set('Origin', trustedOrigin)
+        .set('X-Forwarded-For', '203.0.113.10')
+        .send({
+          email: customerEmail,
+          password: customerPassword,
+        });
+      assert.equal(unverifiedSignIn.status, 403);
 
-    const verifyRes = await request(app.getHttpServer())
-      .get(`/api/auth/verify-email?token=${encodeURIComponent(token)}`)
-      .set('Origin', trustedOrigin)
-      .set('X-Forwarded-For', '203.0.113.10');
-    assert.ok([200, 302].includes(verifyRes.status));
-    customerCookies = mergeCookies(
-      customerCookies,
-      extractCookies(verifyRes.headers['set-cookie']),
-    );
+      // Complete email verification using captured Better Auth verification URL
+      const parsedUrl = new URL(capturedVerificationUrl);
+      const token = parsedUrl.searchParams.get('token') ?? '';
+      assert.ok(token.length > 10);
 
-    // Sign in after verification to ensure fresh Better Auth session cookie
-    const verifiedSignIn = await request(app.getHttpServer())
+      const verifyRes = await request(app.getHttpServer())
+        .get(`/api/auth/verify-email?token=${encodeURIComponent(token)}`)
+        .set('Origin', trustedOrigin)
+        .set('X-Forwarded-For', '203.0.113.10');
+      assert.ok([200, 302].includes(verifyRes.status));
+      customerCookies = mergeCookies(
+        customerCookies,
+        extractCookies(verifyRes.headers['set-cookie']),
+      );
+    }
+
+    // Sign in directly (works immediately when REQUIRE_EMAIL_VERIFICATION=false, or after verification)
+    const signInRes = await request(app.getHttpServer())
       .post('/api/auth/sign-in/email')
       .set('Origin', trustedOrigin)
       .set('X-Forwarded-For', '203.0.113.10')
@@ -434,7 +444,7 @@ void describe('WAFAA Wear Backend API & Better Auth (E2E)', () => {
       .expect(200);
     customerCookies = mergeCookies(
       customerCookies,
-      extractCookies(verifiedSignIn.headers['set-cookie']),
+      extractCookies(signInRes.headers['set-cookie']),
     );
     assert.ok(customerCookies.includes('better-auth.session_token='));
   });
@@ -452,7 +462,6 @@ void describe('WAFAA Wear Backend API & Better Auth (E2E)', () => {
     }>;
     assert.equal(meBody.data.id, customerId);
     assert.equal(meBody.data.role, 'customer');
-    assert.equal(meBody.data.emailVerified, true);
 
     // Customer must be blocked from Admin routes
     await request(app.getHttpServer())

@@ -10,9 +10,7 @@ export const configuration = () => ({
   },
   betterAuth: {
     secret:
-      process.env.BETTER_AUTH_SECRET ??
-      process.env.JWT_ACCESS_SECRET ??
-      '',
+      process.env.BETTER_AUTH_SECRET ?? process.env.JWT_ACCESS_SECRET ?? '',
     url:
       process.env.BETTER_AUTH_URL ??
       process.env.FRONTEND_URL ??
@@ -25,6 +23,7 @@ export const configuration = () => ({
       .map((s) => s.trim())
       .filter(Boolean),
     requireAdmin2fa: process.env.REQUIRE_ADMIN_2FA === 'true',
+    requireEmailVerification: process.env.REQUIRE_EMAIL_VERIFICATION === 'true',
   },
   oauth: {
     google: {
@@ -48,9 +47,7 @@ export const configuration = () => ({
   security: {
     cookieSecure: process.env.COOKIE_SECURE === 'true',
     cookieSameSite: (process.env.COOKIE_SAME_SITE ?? 'lax') as
-      | 'lax'
-      | 'strict'
-      | 'none',
+      'lax' | 'strict' | 'none',
     csrfCookieName: process.env.CSRF_COOKIE_NAME ?? 'tcc_csrf_token',
     throttleTtlMs: Number(process.env.THROTTLE_TTL_MS ?? 60000),
     throttleLimit: Number(process.env.THROTTLE_LIMIT ?? 100),
@@ -64,6 +61,8 @@ export const configuration = () => ({
     password: process.env.SMTP_PASSWORD ?? '',
     resendApiKey: process.env.RESEND_API_KEY ?? '',
     brevoApiKey: process.env.BREVO_API_KEY ?? '',
+    webhookUrl: process.env.MAIL_WEBHOOK_URL ?? '',
+    webhookSecret: process.env.MAIL_WEBHOOK_SECRET ?? '',
     from:
       process.env.EMAIL_FROM ??
       process.env.SMTP_FROM ??

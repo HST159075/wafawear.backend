@@ -42,8 +42,10 @@ export class BetterAuthService {
       'betterAuth.trustedOrigins',
     ) ?? [baseURL];
 
-    const isProd =
-      this.configService.get<string>('app.env') === 'production';
+    const isProd = this.configService.get<string>('app.env') === 'production';
+    const requireEmailVerification = Boolean(
+      this.configService.get<boolean>('betterAuth.requireEmailVerification'),
+    );
 
     const googleClientId =
       this.configService.get<string>('oauth.google.clientId') ?? '';
@@ -138,13 +140,19 @@ export class BetterAuthService {
       },
       emailAndPassword: {
         enabled: true,
-        requireEmailVerification: true,
+        requireEmailVerification,
         minPasswordLength: 8,
         maxPasswordLength: 128,
         revokeSessionsOnPasswordReset: true,
         password: {
           hash: async (password: string) => argon2.hash(password),
-          verify: async ({ hash, password }: { hash: string; password: string }) => {
+          verify: async ({
+            hash,
+            password,
+          }: {
+            hash: string;
+            password: string;
+          }) => {
             try {
               return await argon2.verify(hash, password);
             } catch {
@@ -161,8 +169,8 @@ export class BetterAuthService {
         },
       },
       emailVerification: {
-        sendOnSignUp: true,
-        sendOnSignIn: true,
+        sendOnSignUp: requireEmailVerification,
+        sendOnSignIn: requireEmailVerification,
         autoSignInAfterVerification: true,
         expiresIn: 60 * 60 * 24,
         sendVerificationEmail: async ({ user, url }) => {
@@ -216,7 +224,10 @@ export class BetterAuthService {
           create: {
             before: async (user) => {
               const normalizedEmail = (user.email ?? '').trim().toLowerCase();
-              if (!normalizedEmail || normalizedEmail.endsWith('@missing.local')) {
+              if (
+                !normalizedEmail ||
+                normalizedEmail.endsWith('@missing.local')
+              ) {
                 throw new APIError('BAD_REQUEST', {
                   message:
                     'A valid email address is required from your authentication provider.',
@@ -266,7 +277,8 @@ export class BetterAuthService {
 
               if (dbUser.role === UserRole.admin && !dbUser.emailVerified) {
                 throw new APIError('FORBIDDEN', {
-                  message: 'Administrator email must be verified before signing in.',
+                  message:
+                    'Administrator email must be verified before signing in.',
                 });
               }
 
@@ -307,11 +319,11 @@ export class BetterAuthService {
     return {
       google: Boolean(
         this.configService.get<string>('oauth.google.clientId') &&
-          this.configService.get<string>('oauth.google.clientSecret'),
+        this.configService.get<string>('oauth.google.clientSecret'),
       ),
       facebook: Boolean(
         this.configService.get<string>('oauth.facebook.clientId') &&
-          this.configService.get<string>('oauth.facebook.clientSecret'),
+        this.configService.get<string>('oauth.facebook.clientSecret'),
       ),
     };
   }
